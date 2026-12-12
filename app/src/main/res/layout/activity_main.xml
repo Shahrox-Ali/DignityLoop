@@ -14,6 +14,15 @@
         android:layout_height="wrap_content"
         android:minHeight="?attr/actionBarSize" />
 
+    <com.google.android.material.progressindicator.LinearProgressIndicator
+        android:id="@+id/progress"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:indeterminate="true"
+        android:visibility="gone"
+        app:indicatorColor="@color/brand_accent"
+        app:trackColor="@color/brand_primary_dark" />
+
     <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
