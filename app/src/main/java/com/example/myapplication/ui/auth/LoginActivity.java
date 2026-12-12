@@ -9,8 +9,10 @@ import android.view.inputmethod.EditorInfo;
 import androidx.appcompat.app.AppCompatActivity;
 
 import com.example.myapplication.R;
+import com.example.myapplication.ui.common.Anim;
 import com.example.myapplication.data.UserDao;
 import com.example.myapplication.ui.common.UiUtils;
+import com.example.myapplication.util.Async;
 import com.example.myapplication.util.SessionManager;
 import com.example.myapplication.util.Validator;
 import com.google.android.material.snackbar.Snackbar;
@@ -18,9 +20,8 @@ import com.google.android.material.textfield.TextInputLayout;
 
 public class LoginActivity extends AppCompatActivity {
 
-    public static final String EXTRA_EMAIL = "email";
-
     private TextInputLayout tilEmail, tilPassword;
+    private View btnLogin;
     private SessionManager session;
 
     @Override
@@ -49,6 +50,15 @@ public class LoginActivity extends AppCompatActivity {
         }
         findViewById(R.id.btnGoRegister).setOnClickListener(v ->
                 startActivity(new Intent(this, RegisterActivity.class)));
+    }
+
+    /** Staggered entrance: each block of the screen rises into place in turn. */
+    private static void animateChildren(ViewGroup group) {
+        ViewGroup target = group;
+        while (target.getChildCount() == 1 && target.getChildAt(0) instanceof ViewGroup) {
+            target = (ViewGroup) target.getChildAt(0);
+        }
+        for (int i = 0; i < target.getChildCount(); i++) Anim.enter(target.getChildAt(i), 80L * i);
     }
 
     private void attemptLogin() {

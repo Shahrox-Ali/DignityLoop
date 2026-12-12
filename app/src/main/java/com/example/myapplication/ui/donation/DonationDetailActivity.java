@@ -23,6 +23,7 @@ import com.example.myapplication.ui.common.ReasonDialog;
 import com.example.myapplication.ui.common.RequestActions;
 import com.example.myapplication.ui.common.RequestAdapter;
 import com.example.myapplication.ui.common.UiUtils;
+import com.example.myapplication.util.Async;
 import com.example.myapplication.util.Formats;
 import com.example.myapplication.util.ImageUtils;
 import com.example.myapplication.util.SessionManager;
@@ -62,8 +63,8 @@ public class DonationDetailActivity extends AppCompatActivity {
 
         donationId = getIntent().getLongExtra(EXTRA_ID, -1);
         session = new SessionManager(this);
-        donationDao = new DonationDao(this);
-        requestDao = new RequestDao(this);
+        donationDao = new DonationDao();
+        requestDao = new RequestDao();
         actions = new RequestActions(this, root, this::bind);
 
         RecyclerView rv = findViewById(R.id.rvRequests);
@@ -84,12 +85,49 @@ public class DonationDetailActivity extends AppCompatActivity {
         bind();
     }
 
+    /** Everything the screen needs, loaded together in the background. */
+    private static class Data {
+        Donation d;
+        DonationRequest mine;
+        List<String> reasons;
+        List<DonationRequest> requests;
+    }
+
+    private Donation current;
+
     private void bind() {
-        Donation d = donationDao.getById(donationId);
+        long me = session.getUserId();
+        String role = session.getRole();
+        Async.run(this, () -> {
+            Data x = new Data();
+            x.d = donationDao.getById(donationId);
+            if (x.d == null) return x;
+            boolean isOwner = x.d.donorId == me;
+            boolean isAdmin = User.ROLE_ADMIN.equals(role);
+            if (User.ROLE_RECEIVER.equals(role)) x.mine = requestDao.getActiveRequestFor(x.d.id, me);
+            if (isAdmin) x.reasons = donationDao.getReportReasons(x.d.id);
+            if (isOwner || isAdmin) x.requests = requestDao.getForDonation(x.d.id);
+            return x;
+        }, this::show);
+    }
+
+    private void show(Data x) {
+        Donation d = x.d;
         if (d == null) {
             Toast.makeText(this, "This listing no longer exists", Toast.LENGTH_SHORT).show();
             finish();
             return;
+        }
+        boolean first = current == null;
+        current = d;
+        if (first) {
+            android.view.ViewGroup g = (android.view.ViewGroup) root;
+            View content = g.getChildAt(g.getChildCount() - 1);
+            if (content != null) {
+                content.setAlpha(0f);
+                content.setTranslationY(40f);
+                content.animate().alpha(1f).translationY(0f).setDuration(350).start();
+            }
         }
         long me = session.getUserId();
         String role = session.getRole();
@@ -99,7 +137,7 @@ public class DonationDetailActivity extends AppCompatActivity {
         boolean removed = Donation.STATUS_REMOVED.equals(d.status);
 
         ImageView image = findViewById(R.id.ivImage);
-        ImageUtils.load(image, d.imagePath, 1080);
+        ImageUtils.loadDonationPhoto(image, d.id, d.hasImage, d.updatedAt, false);
         ((TextView) findViewById(R.id.tvTitle)).setText(d.title);
         ((TextView) findViewById(R.id.tvMeta)).setText(d.category + " · " + d.condition);
         UiUtils.styleDonationStatus(findViewById(R.id.tvStatus), d);
@@ -113,7 +151,7 @@ public class DonationDetailActivity extends AppCompatActivity {
         ((TextView) findViewById(R.id.tvDescription)).setText(d.description);
 
         // Receiver
-        DonationRequest mine = isReceiver ? requestDao.getActiveRequestFor(d.id, me) : null;
+        DonationRequest mine = x.mine;
         View cardMine = findViewById(R.id.cardMyRequest);
         cardMine.setVisibility(mine != null ? View.VISIBLE : View.GONE);
         if (mine != null) {
@@ -143,7 +181,7 @@ public class DonationDetailActivity extends AppCompatActivity {
         View adminCard = findViewById(R.id.cardAdmin);
         adminCard.setVisibility(isAdmin ? View.VISIBLE : View.GONE);
         if (isAdmin) {
-            List<String> reasons = donationDao.getReportReasons(d.id);
+            List<String> reasons = x.reasons;
             StringBuilder sb = new StringBuilder();
             if (removed) sb.append("This listing is removed and hidden from receivers.\n");
             if (reasons.isEmpty()) {
@@ -161,7 +199,7 @@ public class DonationDetailActivity extends AppCompatActivity {
 
         // Requests list for owner and admin
         boolean showRequests = isOwner || isAdmin;
-        List<DonationRequest> requests = showRequests ? requestDao.getForDonation(d.id) : null;
+        List<DonationRequest> requests = x.requests;
         findViewById(R.id.tvRequestsTitle).setVisibility(showRequests ? View.VISIBLE : View.GONE);
         findViewById(R.id.tvNoRequests).setVisibility(
                 showRequests && requests.isEmpty() ? View.VISIBLE : View.GONE);
@@ -186,7 +224,7 @@ public class DonationDetailActivity extends AppCompatActivity {
     }
 
     private void showRequestDialog() {
-        Donation d = donationDao.getById(donationId);
+        Donation d = current;
         if (d == null || !d.isAvailable()) {
             bind();
             return;
@@ -205,15 +243,22 @@ public class DonationDetailActivity extends AppCompatActivity {
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             String q = UiUtils.text(qty).trim();
             if (!UiUtils.check(qty, Validator.quantity(q, 1, d.availableQuantity))) return;
-            String error = requestDao.create(d.id, session.getUserId(), Integer.parseInt(q),
-                    UiUtils.text(msg));
-            if (error != null) {
-                UiUtils.check(qty, error);
-                return;
-            }
-            dialog.dismiss();
-            Snackbar.make(root, "Request sent. The donor will be notified.", Snackbar.LENGTH_LONG).show();
-            bind();
+            String message = UiUtils.text(msg);
+            v.setEnabled(false);
+            Async.run(this, () -> requestDao.create(d.id, session.getUserId(), Integer.parseInt(q), message),
+                    error -> {
+                        v.setEnabled(true);
+                        if (error != null) {
+                            UiUtils.check(qty, error);
+                            return;
+                        }
+                        dialog.dismiss();
+                        Snackbar.make(root, "Request sent. The donor will be notified.", Snackbar.LENGTH_LONG).show();
+                        bind();
+                    }, error -> {
+                        v.setEnabled(true);
+                        UiUtils.check(qty, error);
+                    });
         });
     }
 
@@ -221,21 +266,21 @@ public class DonationDetailActivity extends AppCompatActivity {
         ReasonDialog.show(this, "Report listing",
                 "Tell the admin what's wrong, e.g. damaged item, selling, or inappropriate content.",
                 "Report", reason -> {
-                    boolean ok = donationDao.report(donationId, session.getUserId(), reason);
-                    Snackbar.make(root, ok ? "Thanks. An admin will review this listing."
-                            : "You've already reported this listing.", Snackbar.LENGTH_LONG).show();
+                    Async.run(this, () -> donationDao.report(donationId, session.getUserId(), reason),
+                            ok -> Snackbar.make(root, ok ? "Thanks. An admin will review this listing."
+                                    : "You've already reported this listing.", Snackbar.LENGTH_LONG).show());
                 });
     }
 
     private void confirmDelete() {
-        Donation d = donationDao.getById(donationId);
+        Donation d = current;
         if (d == null) return;
         new MaterialAlertDialogBuilder(this)
                 .setTitle("Delete listing?")
                 .setMessage("\"" + d.title + "\" will be removed. Receivers with pending requests will be notified.")
                 .setNegativeButton(R.string.cancel, null)
-                .setPositiveButton(R.string.delete, (dlg, w) -> {
-                    String error = donationDao.delete(d.id);
+                .setPositiveButton(R.string.delete, (dlg, w) -> Async.run(this,
+                        () -> donationDao.delete(d.id), error -> {
                     if (error != null) {
                         new MaterialAlertDialogBuilder(this)
                                 .setTitle("Can't delete")
@@ -243,11 +288,10 @@ public class DonationDetailActivity extends AppCompatActivity {
                                 .setPositiveButton("OK", null)
                                 .show();
                     } else {
-                        ImageUtils.deleteImage(d.imagePath);
                         Toast.makeText(this, "Listing deleted", Toast.LENGTH_SHORT).show();
                         finish();
                     }
-                })
+                }))
                 .show();
     }
 
@@ -255,22 +299,27 @@ public class DonationDetailActivity extends AppCompatActivity {
         ReasonDialog.show(this, "Remove listing",
                 "The listing will be hidden, pending requests closed, and the donor told why.",
                 "Remove", reason -> {
-                    donationDao.removeByAdmin(donationId, reason);
-                    Snackbar.make(root, "Listing removed", Snackbar.LENGTH_SHORT).show();
-                    bind();
+                    Async.run(this, () -> {
+                        donationDao.removeByAdmin(donationId, reason);
+                        return true;
+                    }, ok -> {
+                        Snackbar.make(root, "Listing removed", Snackbar.LENGTH_SHORT).show();
+                        bind();
+                    });
                 });
     }
 
     private void adminDismissOrRestore() {
-        Donation d = donationDao.getById(donationId);
+        Donation d = current;
         if (d == null) return;
-        if (Donation.STATUS_REMOVED.equals(d.status)) {
-            donationDao.restoreByAdmin(d.id);
-            Snackbar.make(root, "Listing restored", Snackbar.LENGTH_SHORT).show();
-        } else {
-            donationDao.dismissReports(d.id);
-            Snackbar.make(root, "Reports cleared", Snackbar.LENGTH_SHORT).show();
-        }
-        bind();
+        boolean restore = Donation.STATUS_REMOVED.equals(d.status);
+        Async.run(this, () -> {
+            if (restore) donationDao.restoreByAdmin(d.id);
+            else donationDao.dismissReports(d.id);
+            return true;
+        }, ok -> {
+            Snackbar.make(root, restore ? "Listing restored" : "Reports cleared", Snackbar.LENGTH_SHORT).show();
+            bind();
+        });
     }
 }

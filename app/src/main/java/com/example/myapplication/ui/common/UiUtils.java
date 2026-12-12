@@ -32,8 +32,15 @@ public final class UiUtils {
      */
     public static void setupEdgeToEdge(ComponentActivity activity, View root,
                                        @Nullable View topBar, boolean padBottom) {
+        // Screens with the green toolbar need light status-bar icons; plain light screens need dark ones.
+        setupEdgeToEdge(activity, root, topBar, padBottom, topBar != null);
+    }
+
+    public static void setupEdgeToEdge(ComponentActivity activity, View root, @Nullable View topBar,
+                                       boolean padBottom, boolean darkTop) {
         EdgeToEdge.enable(activity,
-                SystemBarStyle.dark(Color.TRANSPARENT),
+                darkTop ? SystemBarStyle.dark(Color.TRANSPARENT)
+                        : SystemBarStyle.light(Color.TRANSPARENT, Color.argb(0x80, 0x1b, 0x1b, 0x1b)),
                 SystemBarStyle.light(Color.TRANSPARENT, Color.argb(0x80, 0x1b, 0x1b, 0x1b)));
         final int topBarPadTop = topBar != null ? topBar.getPaddingTop() : 0;
         final int rootPadTop = root.getPaddingTop();
@@ -128,6 +135,10 @@ public final class UiUtils {
     }
 
     public static void showEmpty(View emptyView, View list, boolean empty) {
+        if (list instanceof androidx.recyclerview.widget.RecyclerView) {
+            Anim.reveal((androidx.recyclerview.widget.RecyclerView) list);
+        }
+        boolean wasVisible = emptyView.getVisibility() == View.VISIBLE;
         emptyView.setVisibility(empty ? View.VISIBLE : View.GONE);
         list.setVisibility(empty ? View.GONE : View.VISIBLE);
         if (empty && !wasVisible) {

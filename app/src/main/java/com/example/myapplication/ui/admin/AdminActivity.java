@@ -17,7 +17,7 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.example.myapplication.R;
-import com.example.myapplication.data.CloudSync;
+import com.example.myapplication.data.Db;
 import com.example.myapplication.data.DonationDao;
 import com.example.myapplication.data.NotificationDao;
 import com.example.myapplication.data.RequestDao;
@@ -32,8 +32,8 @@ import com.example.myapplication.ui.common.RequestAdapter;
 import com.example.myapplication.ui.common.UiUtils;
 import com.example.myapplication.ui.donation.DonationDetailActivity;
 import com.example.myapplication.ui.main.NotificationsActivity;
-import com.example.myapplication.util.Formats;
-import com.example.myapplication.util.ImageUtils;
+import com.example.myapplication.ui.common.Anim;
+import com.example.myapplication.util.Async;
 import com.example.myapplication.util.SessionManager;
 import com.google.android.material.chip.Chip;
 import com.google.android.material.chip.ChipGroup;
@@ -71,15 +71,14 @@ public class AdminActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         session = new SessionManager(this);
-        userDao = new UserDao(this);
-        User me = userDao.getById(session.getUserId());
-        if (me == null || !me.isAdmin()) {
+        if (!User.ROLE_ADMIN.equals(session.getRole())) {
             Navigator.logout(this);
             finish();
             return;
         }
-        donationDao = new DonationDao(this);
-        requestDao = new RequestDao(this);
+        userDao = new UserDao();
+        donationDao = new DonationDao();
+        requestDao = new RequestDao();
 
         setContentView(R.layout.activity_admin);
         root = findViewById(R.id.root);
@@ -122,7 +121,10 @@ public class AdminActivity extends AppCompatActivity {
         search.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
             @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
-            @Override public void afterTextChanged(Editable s) { load(); }
+            @Override public void afterTextChanged(Editable s) {
+                search.removeCallbacks(searchRunnable);
+                search.postDelayed(searchRunnable, 350);
+            }
         });
         findViewById(R.id.btnReviewReports).setOnClickListener(v -> {
             TabLayout.Tab t = tabs.getTabAt(TAB_LISTINGS);
@@ -134,19 +136,29 @@ public class AdminActivity extends AppCompatActivity {
         ((TextView) findViewById(R.id.btnSyncNow)).setText("Test connection");
         findViewById(R.id.btnSyncNow).setOnClickListener(v -> testConnection());
         onTabChanged(null);
+
+        // Make sure this admin account still exists and is active.
+        Async.run(this, () -> userDao.getById(session.getUserId()), me -> {
+            if (me == null || !me.isAdmin() || !me.active) {
+                Navigator.logout(this);
+                finish();
+            }
+        }, error -> { });
     }
 
-    private void showCloudStatus() {
+    private final Runnable searchRunnable = this::load;
+    private int loadSeq;
+
+    /** Measures a round trip to the online database. */
+    private void testConnection() {
         TextView status = findViewById(R.id.tvCloudStatus);
-        if (!CloudSync.isConfigured()) {
-            status.setText("Not configured. Add tidb.properties and rebuild.");
-            return;
-        }
-        long last = CloudSync.lastSyncTime(this);
-        String error = CloudSync.lastError(this);
-        String text = last > 0 ? "Last synced " + Formats.relative(last) : "Not synced yet";
-        if (error != null) text += "\nLast error: " + error;
-        status.setText(text);
+        status.setText("Checking…");
+        Async.run(this, () -> {
+            long start = System.currentTimeMillis();
+            Db.query(c -> Db.count(c, "SELECT 1"));
+            return System.currentTimeMillis() - start;
+        }, ms -> status.setText("Connected · all phones share this data\nRound trip " + ms + " ms"),
+                error -> status.setText("Not connected: " + error));
     }
 
     /** Rebuilds the filter chips for the selected tab. */
@@ -190,6 +202,12 @@ public class AdminActivity extends AppCompatActivity {
             });
         }
         filterScroll.setVisibility(options.length > 0 ? View.VISIBLE : View.GONE);
+        if (!isOverview) {
+            emptyView.setVisibility(View.GONE);
+            Anim.skeleton(recycler, 5);
+        } else {
+            Anim.enter(overview, 0);
+        }
         load();
     }
 
@@ -203,67 +221,85 @@ public class AdminActivity extends AppCompatActivity {
     private void load() {
         int tab = tabs.getSelectedTabPosition();
         String q = search.getText() == null ? "" : search.getText().toString().trim().toLowerCase();
+        String f = filter;
+        int seq = ++loadSeq; // drop results of older loads that finish late
+        if (tab == TAB_OVERVIEW) {
+            loadOverview(seq);
+            return;
+        }
         ImageView emptyIcon = findViewById(R.id.ivEmpty);
         TextView emptyTitle = findViewById(R.id.tvEmptyTitle);
         ((TextView) findViewById(R.id.tvEmptyBody)).setText("");
 
-        if (tab == TAB_OVERVIEW) {
-            loadOverview();
-            return;
-        }
-        boolean empty;
         if (tab == TAB_USERS) {
-            List<User> users = userDao.getAllUsers(q);
-            if ("INACTIVE".equals(filter)) {
-                users.removeIf(u -> u.active);
-            } else if (filter != null) {
-                users.removeIf(u -> !filter.equals(u.role));
-            }
-            recycler.setAdapter(userAdapter);
-            userAdapter.submit(users);
-            empty = users.isEmpty();
-            emptyIcon.setImageResource(R.drawable.ic_person);
-            emptyTitle.setText("No users found");
+            Async.run(this, () -> {
+                List<User> users = userDao.getAllUsers(q);
+                if ("INACTIVE".equals(f)) users.removeIf(u -> u.active);
+                else if (f != null) users.removeIf(u -> !f.equals(u.role));
+                return users;
+            }, users -> {
+                if (seq != loadSeq) return;
+                recycler.setAdapter(userAdapter);
+                userAdapter.submit(users);
+                emptyIcon.setImageResource(R.drawable.ic_person);
+                emptyTitle.setText("No users found");
+                UiUtils.showEmpty(emptyView, recycler, users.isEmpty());
+            });
         } else if (tab == TAB_LISTINGS) {
-            List<Donation> list = donationDao.getAllForAdmin(q, "REPORTED".equals(filter));
-            if (Donation.STATUS_REMOVED.equals(filter)) {
-                list.removeIf(d -> !Donation.STATUS_REMOVED.equals(d.status));
-            }
-            recycler.setAdapter(donationAdapter);
-            donationAdapter.submit(list);
-            empty = list.isEmpty();
-            emptyIcon.setImageResource(R.drawable.ic_flag);
-            emptyTitle.setText("REPORTED".equals(filter) ? "No reported listings" : "No listings found");
+            Async.run(this, () -> {
+                List<Donation> list = donationDao.getAllForAdmin(q, "REPORTED".equals(f));
+                if (Donation.STATUS_REMOVED.equals(f)) {
+                    list.removeIf(d -> !Donation.STATUS_REMOVED.equals(d.status));
+                }
+                return list;
+            }, list -> {
+                if (seq != loadSeq) return;
+                recycler.setAdapter(donationAdapter);
+                donationAdapter.submit(list);
+                emptyIcon.setImageResource(R.drawable.ic_flag);
+                emptyTitle.setText("REPORTED".equals(f) ? "No reported listings" : "No listings found");
+                UiUtils.showEmpty(emptyView, recycler, list.isEmpty());
+            });
         } else {
-            List<DonationRequest> list = requestDao.getAll(filter);
-            if (!q.isEmpty()) {
-                list.removeIf(r -> !(contains(r.donationTitle, q) || contains(r.receiverName, q)
-                        || contains(r.donorName, q)));
-            }
-            recycler.setAdapter(requestAdapter);
-            requestAdapter.submit(list);
-            empty = list.isEmpty();
-            emptyIcon.setImageResource(R.drawable.ic_inbox);
-            emptyTitle.setText("No requests found");
+            Async.run(this, () -> {
+                List<DonationRequest> list = requestDao.getAll(f);
+                if (!q.isEmpty()) {
+                    list.removeIf(r -> !(contains(r.donationTitle, q) || contains(r.receiverName, q)
+                            || contains(r.donorName, q)));
+                }
+                return list;
+            }, list -> {
+                if (seq != loadSeq) return;
+                recycler.setAdapter(requestAdapter);
+                requestAdapter.submit(list);
+                emptyIcon.setImageResource(R.drawable.ic_inbox);
+                emptyTitle.setText("No requests found");
+                UiUtils.showEmpty(emptyView, recycler, list.isEmpty());
+            });
         }
-        UiUtils.showEmpty(emptyView, recycler, empty);
     }
 
     private static boolean contains(String s, String q) {
         return s != null && s.toLowerCase().contains(q);
     }
 
-    private void loadOverview() {
-        showCloudStatus();
-        ImpactStats all = requestDao.getStats(-1, null);
-        stat(R.id.statItems, all.itemsDonated, "Items donated");
-        stat(R.id.statSuccess, all.successfulDonations, "Successful donations");
-        stat(R.id.statDonors, userDao.countByRole(User.ROLE_DONOR), "Donors");
-        stat(R.id.statReceivers, userDao.countByRole(User.ROLE_RECEIVER), "Receivers");
-        stat(R.id.statListings, all.listings, "Listings");
-        stat(R.id.statPending, all.pendingRequests, "Pending requests");
-        int reported = donationDao.getAllForAdmin(null, true).size();
-        stat(R.id.statReported, reported, "Reported");
+    private void loadOverview(int seq) {
+        testConnection();
+        Async.run(this, () -> {
+            ImpactStats all = requestDao.getStats(-1, null);
+            return new int[]{all.itemsDonated, all.successfulDonations,
+                    userDao.countByRole(User.ROLE_DONOR), userDao.countByRole(User.ROLE_RECEIVER),
+                    all.listings, all.pendingRequests, donationDao.countReported()};
+        }, v -> {
+            if (seq != loadSeq) return;
+            stat(R.id.statItems, v[0], "Items donated");
+            stat(R.id.statSuccess, v[1], "Successful donations");
+            stat(R.id.statDonors, v[2], "Donors");
+            stat(R.id.statReceivers, v[3], "Receivers");
+            stat(R.id.statListings, v[4], "Listings");
+            stat(R.id.statPending, v[5], "Pending requests");
+            stat(R.id.statReported, v[6], "Reported");
+        });
     }
 
     private void stat(int id, int value, String label) {
@@ -295,12 +331,14 @@ public class AdminActivity extends AppCompatActivity {
                         ? "They won't be able to log in, and their listings will be hidden from receivers."
                         : "They will be able to log in again.")
                 .setNegativeButton(R.string.cancel, null)
-                .setPositiveButton(verb, (d, w) -> {
+                .setPositiveButton(verb, (d, w) -> Async.run(this, () -> {
                     userDao.setActive(u.id, !u.active);
+                    return true;
+                }, ok -> {
                     Snackbar.make(root, u.name + (u.active ? " deactivated" : " activated"),
                             Snackbar.LENGTH_SHORT).show();
                     load();
-                })
+                }))
                 .show();
     }
 
@@ -310,14 +348,13 @@ public class AdminActivity extends AppCompatActivity {
                 .setMessage("This permanently deletes the account with all of its listings, requests "
                         + "and notifications. This can't be undone.")
                 .setNegativeButton(R.string.cancel, null)
-                .setPositiveButton(R.string.delete, (d, w) -> {
-                    for (Donation donation : donationDao.getByDonor(u.id)) {
-                        ImageUtils.deleteImage(donation.imagePath);
-                    }
+                .setPositiveButton(R.string.delete, (d, w) -> Async.run(this, () -> {
                     userDao.delete(u.id);
+                    return true;
+                }, ok -> {
                     Snackbar.make(root, "User deleted", Snackbar.LENGTH_SHORT).show();
                     load();
-                })
+                }))
                 .show();
     }
 
@@ -328,11 +365,13 @@ public class AdminActivity extends AppCompatActivity {
                         + (DonationRequest.STATUS_APPROVED.equals(r.status)
                         ? " The reserved units go back to the listing." : ""))
                 .setNegativeButton(R.string.cancel, null)
-                .setPositiveButton(R.string.delete, (d, w) -> {
+                .setPositiveButton(R.string.delete, (d, w) -> Async.run(this, () -> {
                     requestDao.deleteByAdmin(r.id);
+                    return true;
+                }, ok -> {
                     Snackbar.make(root, "Request deleted", Snackbar.LENGTH_SHORT).show();
                     load();
-                })
+                }))
                 .show();
     }
 
@@ -351,9 +390,10 @@ public class AdminActivity extends AppCompatActivity {
 
     private void refreshBadge() {
         if (badge == null) return;
-        int unread = new NotificationDao(this).unreadCount(session.getUserId());
-        badge.setVisibility(unread > 0 ? View.VISIBLE : View.GONE);
-        badge.setText(unread > 99 ? "99+" : String.valueOf(unread));
+        Async.run(this, () -> new NotificationDao().unreadCount(session.getUserId()), unread -> {
+            badge.setVisibility(unread > 0 ? View.VISIBLE : View.GONE);
+            badge.setText(unread > 99 ? "99+" : String.valueOf(unread));
+        }, error -> { });
     }
 
     @Override

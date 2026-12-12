@@ -16,15 +16,16 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.example.myapplication.R;
+import com.example.myapplication.ui.common.Anim;
 import com.example.myapplication.data.DonationDao;
 import com.example.myapplication.model.Donation;
 import com.example.myapplication.ui.common.DonationAdapter;
 import com.example.myapplication.ui.common.UiUtils;
 import com.example.myapplication.ui.donation.DonationDetailActivity;
+import com.example.myapplication.util.Async;
 import com.google.android.material.chip.Chip;
 import com.google.android.material.chip.ChipGroup;
 
-import java.util.List;
 
 /** Search and category filters over available donations. */
 public class BrowseFragment extends Fragment {
@@ -36,6 +37,7 @@ public class BrowseFragment extends Fragment {
     private View empty;
     private TextView count;
     private String category = null;
+    private final Runnable searchRunnable = this::load;
 
     @Nullable
     @Override
@@ -58,6 +60,7 @@ public class BrowseFragment extends Fragment {
                 startActivity(DonationDetailActivity.intent(requireContext(), d.id)));
         recycler.setLayoutManager(new LinearLayoutManager(requireContext()));
         recycler.setAdapter(adapter);
+        Anim.skeleton(recycler, 5);
 
         addChip(getString(R.string.all), null, true);
         for (String c : Donation.CATEGORIES) addChip(c, c, false);
@@ -65,7 +68,11 @@ public class BrowseFragment extends Fragment {
         search.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
             @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
-            @Override public void afterTextChanged(Editable s) { load(); }
+            @Override public void afterTextChanged(Editable s) {
+                // Wait until typing pauses before querying the server.
+                search.removeCallbacks(searchRunnable);
+                search.postDelayed(searchRunnable, 350);
+            }
         });
     }
 
@@ -85,12 +92,18 @@ public class BrowseFragment extends Fragment {
         load();
     }
 
+    private int loadSeq;
+
     private void load() {
         if (!isAdded()) return;
         String q = search.getText() == null ? "" : search.getText().toString();
-        List<Donation> list = new DonationDao(requireContext()).searchAvailable(q, category);
-        adapter.submit(list);
-        count.setText(list.size() + (list.size() == 1 ? " item available" : " items available"));
-        UiUtils.showEmpty(empty, recycler, list.isEmpty());
+        String cat = category;
+        int seq = ++loadSeq; // ignore results of older searches that finish late
+        Async.run(this, () -> new DonationDao().searchAvailable(q, cat, 200), list -> {
+            if (seq != loadSeq) return;
+            adapter.submit(list);
+            count.setText(list.size() + (list.size() == 1 ? " item available" : " items available"));
+            UiUtils.showEmpty(empty, recycler, list.isEmpty());
+        });
     }
 }

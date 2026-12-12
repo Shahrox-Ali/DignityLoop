@@ -5,23 +5,36 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Matrix;
 import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.LruCache;
 import android.widget.ImageView;
 
 import androidx.exifinterface.media.ExifInterface;
 
 import com.example.myapplication.R;
+import com.example.myapplication.data.DonationDao;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.util.UUID;
+import java.nio.file.Files;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
-/** Copies picked photos into app storage (downscaled) and loads them efficiently. */
+/**
+ * Photos: compresses picked images for upload, and loads listing photos from the online
+ * database with a memory + disk cache so each photo is downloaded once.
+ */
 public final class ImageUtils {
 
-    private static final int MAX_SIDE = 1080;
+    private static final int THUMB_SIDE = 320;
+    private static final int FULL_SIDE = 1080;
+
+    private static final ExecutorService LOADER = Executors.newFixedThreadPool(2);
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final LruCache<String, Bitmap> CACHE = new LruCache<String, Bitmap>(
             (int) (Runtime.getRuntime().maxMemory() / 1024 / 8)) {
         @Override
@@ -32,33 +45,96 @@ public final class ImageUtils {
 
     private ImageUtils() {}
 
-    /** @return absolute path of the saved JPEG, or null on failure. */
-    public static String saveToInternal(Context context, Uri uri) {
-        try {
-            BitmapFactory.Options bounds = new BitmapFactory.Options();
-            bounds.inJustDecodeBounds = true;
-            try (InputStream in = context.getContentResolver().openInputStream(uri)) {
-                BitmapFactory.decodeStream(in, null, bounds);
-            }
-            BitmapFactory.Options opts = new BitmapFactory.Options();
-            opts.inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, MAX_SIDE);
-            Bitmap bmp;
-            try (InputStream in = context.getContentResolver().openInputStream(uri)) {
-                bmp = BitmapFactory.decodeStream(in, null, opts);
-            }
-            if (bmp == null) return null;
-            bmp = applyExifRotation(context, uri, bmp);
+    /** Reads a picked photo, fixes rotation and makes thumbnail + full-size JPEGs. Background thread. */
+    public static DonationDao.Photo preparePhoto(Context context, Uri uri) throws IOException {
+        Bitmap full = decodeScaled(context, uri, FULL_SIDE);
+        if (full == null) throw new IOException("Couldn't read that photo");
+        full = applyExifRotation(context, uri, full);
+        Bitmap thumb = scaleDown(full, THUMB_SIDE);
+        return new DonationDao.Photo(jpeg(thumb, 80), jpeg(full, 82));
+    }
 
-            File dir = new File(context.getFilesDir(), "donation_images");
-            if (!dir.exists() && !dir.mkdirs()) return null;
-            File out = new File(dir, UUID.randomUUID() + ".jpg");
-            try (FileOutputStream fos = new FileOutputStream(out)) {
-                bmp.compress(Bitmap.CompressFormat.JPEG, 85, fos);
-            }
-            return out.getAbsolutePath();
-        } catch (IOException | SecurityException e) {
-            return null;
+    public static Bitmap decode(byte[] bytes) {
+        return bytes == null ? null : BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+    }
+
+    /**
+     * Shows a listing's photo. Uses the cache when possible, otherwise downloads it.
+     *
+     * @param version changes when the listing is edited (its updated_at), so a new photo is fetched
+     */
+    public static void loadDonationPhoto(ImageView view, long donationId, boolean hasImage,
+                                         long version, boolean thumb) {
+        if (!hasImage) {
+            placeholder(view);
+            view.setTag(R.id.image_key, null);
+            return;
         }
+        String key = donationId + "_" + version + (thumb ? "_t" : "_f");
+        view.setTag(R.id.image_key, key);
+        Bitmap cached = CACHE.get(key);
+        if (cached != null) {
+            show(view, cached);
+            return;
+        }
+        placeholder(view);
+        Context app = view.getContext().getApplicationContext();
+        LOADER.execute(() -> {
+            Bitmap bmp = null;
+            File file = new File(new File(app.getCacheDir(), "photos"), key + ".jpg");
+            try {
+                byte[] bytes = file.exists() ? Files.readAllBytes(file.toPath()) : null;
+                if (bytes == null) {
+                    bytes = new DonationDao().getPhoto(donationId, thumb);
+                    if (bytes != null) writeQuietly(file, bytes);
+                }
+                bmp = decode(bytes);
+            } catch (Exception ignored) {
+                // Leave the placeholder; it will be retried next time the view is bound.
+            }
+            if (bmp == null) return;
+            CACHE.put(key, bmp);
+            Bitmap result = bmp;
+            MAIN.post(() -> {
+                if (key.equals(view.getTag(R.id.image_key))) show(view, result);
+            });
+        });
+    }
+
+    public static void showBitmap(ImageView view, Bitmap bmp) {
+        show(view, bmp);
+    }
+
+    private static void show(ImageView view, Bitmap bmp) {
+        view.setImageBitmap(bmp);
+        view.setScaleType(ImageView.ScaleType.CENTER_CROP);
+    }
+
+    private static void placeholder(ImageView view) {
+        view.setImageResource(R.drawable.ic_image_placeholder);
+        view.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+    }
+
+    private static Bitmap decodeScaled(Context context, Uri uri, int maxSide) throws IOException {
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        try (InputStream in = context.getContentResolver().openInputStream(uri)) {
+            BitmapFactory.decodeStream(in, null, bounds);
+        }
+        BitmapFactory.Options opts = new BitmapFactory.Options();
+        opts.inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, maxSide);
+        Bitmap bmp;
+        try (InputStream in = context.getContentResolver().openInputStream(uri)) {
+            bmp = BitmapFactory.decodeStream(in, null, opts);
+        }
+        return bmp == null ? null : scaleDown(bmp, maxSide);
+    }
+
+    private static Bitmap scaleDown(Bitmap bmp, int maxSide) {
+        int w = bmp.getWidth(), h = bmp.getHeight();
+        if (w <= maxSide && h <= maxSide) return bmp;
+        float scale = (float) maxSide / Math.max(w, h);
+        return Bitmap.createScaledBitmap(bmp, Math.round(w * scale), Math.round(h * scale), true);
     }
 
     private static Bitmap applyExifRotation(Context context, Uri uri, Bitmap bmp) {
@@ -81,48 +157,25 @@ public final class ImageUtils {
         }
     }
 
-    public static void deleteImage(String path) {
-        if (path == null) return;
-        CACHE.remove(path);
-        File f = new File(path);
-        if (f.exists()) {
-            //noinspection ResultOfMethodCallIgnored
-            f.delete();
-        }
+    private static byte[] jpeg(Bitmap bmp, int quality) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        bmp.compress(Bitmap.CompressFormat.JPEG, quality, out);
+        return out.toByteArray();
     }
 
-    /** Loads a thumbnail into the view, falling back to a placeholder. */
-    public static void load(ImageView view, String path, int targetPx) {
-        if (path == null || path.isEmpty() || !new File(path).exists()) {
-            view.setImageResource(R.drawable.ic_image_placeholder);
-            view.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-            return;
-        }
-        String key = path + "@" + targetPx;
-        Bitmap cached = CACHE.get(key);
-        if (cached == null) {
-            BitmapFactory.Options bounds = new BitmapFactory.Options();
-            bounds.inJustDecodeBounds = true;
-            BitmapFactory.decodeFile(path, bounds);
-            BitmapFactory.Options opts = new BitmapFactory.Options();
-            opts.inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, targetPx);
-            cached = BitmapFactory.decodeFile(path, opts);
-            if (cached != null) CACHE.put(key, cached);
-        }
-        if (cached == null) {
-            view.setImageResource(R.drawable.ic_image_placeholder);
-            view.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        } else {
-            view.setImageBitmap(cached);
-            view.setScaleType(ImageView.ScaleType.CENTER_CROP);
+    private static void writeQuietly(File file, byte[] bytes) {
+        File dir = file.getParentFile();
+        if (dir != null && !dir.exists() && !dir.mkdirs()) return;
+        try (FileOutputStream fos = new FileOutputStream(file)) {
+            fos.write(bytes);
+        } catch (IOException ignored) {
+            // cache only
         }
     }
 
     private static int sampleSize(int w, int h, int target) {
         int size = 1;
-        while (w / (size * 2) >= target || h / (size * 2) >= target) {
-            size *= 2;
-        }
+        while (w / (size * 2) >= target || h / (size * 2) >= target) size *= 2;
         return size;
     }
 }

@@ -2,30 +2,26 @@ package com.example.myapplication.ui.common;
 
 import android.view.View;
 
-import androidx.fragment.app.Fragment;
+import androidx.fragment.app.FragmentActivity;
 
 import com.example.myapplication.data.RequestDao;
 import com.example.myapplication.model.DonationRequest;
+import com.example.myapplication.util.Async;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.snackbar.Snackbar;
 
 /** Shared confirm-then-act flows for request buttons, used by lists and the detail screen. */
 public class RequestActions {
 
-    private final android.content.Context context;
+    private final FragmentActivity activity;
     private final View snackbarAnchor;
     private final Runnable onChanged;
-    private final RequestDao dao;
+    private final RequestDao dao = new RequestDao();
 
-    public RequestActions(Fragment fragment, View snackbarAnchor, Runnable onChanged) {
-        this(fragment.requireContext(), snackbarAnchor, onChanged);
-    }
-
-    public RequestActions(android.content.Context context, View snackbarAnchor, Runnable onChanged) {
-        this.context = context;
+    public RequestActions(FragmentActivity activity, View snackbarAnchor, Runnable onChanged) {
+        this.activity = activity;
         this.snackbarAnchor = snackbarAnchor;
         this.onChanged = onChanged;
-        this.dao = new RequestDao(context);
     }
 
     public void approve(DonationRequest r) {
@@ -52,21 +48,16 @@ public class RequestActions {
                 "Cancel request", () -> dao.cancel(r.id), "Request cancelled");
     }
 
-    private interface Action {
-        String run();
-    }
-
-    private void confirm(String title, String message, String positive, Action action, String done) {
-        new MaterialAlertDialogBuilder(context)
+    private void confirm(String title, String message, String positive, Async.Task<String> action,
+                         String done) {
+        new MaterialAlertDialogBuilder(activity)
                 .setTitle(title)
                 .setMessage(message)
                 .setNegativeButton("Back", null)
-                .setPositiveButton(positive, (d, w) -> {
-                    String error = action.run();
-                    Snackbar.make(snackbarAnchor, error != null ? error : done,
-                            Snackbar.LENGTH_LONG).show();
+                .setPositiveButton(positive, (d, w) -> Async.run(activity, action, error -> {
+                    Snackbar.make(snackbarAnchor, error != null ? error : done, Snackbar.LENGTH_LONG).show();
                     onChanged.run();
-                })
+                }, error -> Snackbar.make(snackbarAnchor, error, Snackbar.LENGTH_LONG).show()))
                 .show();
     }
 }

@@ -18,6 +18,7 @@ import com.example.myapplication.model.User;
 import com.example.myapplication.ui.auth.Navigator;
 import com.example.myapplication.ui.common.UiUtils;
 import com.example.myapplication.util.Formats;
+import com.example.myapplication.util.Async;
 import com.example.myapplication.util.SessionManager;
 import com.example.myapplication.util.Validator;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
@@ -41,7 +42,7 @@ public class ProfileFragment extends Fragment {
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         root = view;
         session = new SessionManager(requireContext());
-        userDao = new UserDao(requireContext());
+        userDao = new UserDao();
 
         view.findViewById(R.id.btnEditProfile).setOnClickListener(v -> editProfile());
         view.findViewById(R.id.btnChangePassword).setOnClickListener(v -> changePassword());
@@ -67,9 +68,16 @@ public class ProfileFragment extends Fragment {
         bind();
     }
 
+    private User current;
+
     private void bind() {
-        User u = userDao.getById(session.getUserId());
-        if (u == null) return;
+        Async.run(this, () -> userDao.getById(session.getUserId()), u -> {
+            if (u != null) show(u);
+        });
+    }
+
+    private void show(User u) {
+        current = u;
         ((TextView) root.findViewById(R.id.tvAvatar)).setText(
                 u.name.isEmpty() ? "?" : u.name.substring(0, 1).toUpperCase());
         ((TextView) root.findViewById(R.id.tvName)).setText(u.name);
@@ -81,7 +89,7 @@ public class ProfileFragment extends Fragment {
     }
 
     private void editProfile() {
-        User u = userDao.getById(session.getUserId());
+        User u = current;
         if (u == null) return;
         View form = getLayoutInflater().inflate(R.layout.dialog_edit_profile, null);
         TextInputLayout name = form.findViewById(R.id.tilName);
@@ -106,11 +114,16 @@ public class ProfileFragment extends Fragment {
             ok &= UiUtils.check(phone, Validator.phone(p));
             ok &= UiUtils.check(city, Validator.required(c, "City"));
             if (!ok) return;
-            userDao.updateProfile(u.id, n, p, c);
-            session.updateName(n);
-            dialog.dismiss();
-            bind();
-            Snackbar.make(root, "Profile updated", Snackbar.LENGTH_SHORT).show();
+            v.setEnabled(false);
+            Async.run(this, () -> userDao.updateProfile(u.id, n, p, c), done -> {
+                session.updateName(n);
+                dialog.dismiss();
+                bind();
+                Snackbar.make(root, "Profile updated", Snackbar.LENGTH_SHORT).show();
+            }, error -> {
+                v.setEnabled(true);
+                UiUtils.check(city, error);
+            });
         });
     }
 
@@ -133,13 +146,19 @@ public class ProfileFragment extends Fragment {
             ok &= UiUtils.check(newPw, Validator.password(np));
             ok &= UiUtils.check(confirm, Validator.confirmPassword(np, UiUtils.text(confirm)));
             if (!ok) return;
-            String error = userDao.changePassword(session.getUserId(), cur, np);
-            if (error != null) {
+            v.setEnabled(false);
+            Async.run(this, () -> userDao.changePassword(session.getUserId(), cur, np), error -> {
+                v.setEnabled(true);
+                if (error != null) {
+                    UiUtils.check(current, error);
+                    return;
+                }
+                dialog.dismiss();
+                Snackbar.make(root, "Password changed", Snackbar.LENGTH_SHORT).show();
+            }, error -> {
+                v.setEnabled(true);
                 UiUtils.check(current, error);
-                return;
-            }
-            dialog.dismiss();
-            Snackbar.make(root, "Password changed", Snackbar.LENGTH_SHORT).show();
+            });
         });
     }
 }

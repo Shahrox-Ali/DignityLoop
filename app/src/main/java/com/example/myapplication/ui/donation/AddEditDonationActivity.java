@@ -15,11 +15,13 @@ import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
 
 import com.example.myapplication.R;
+import com.example.myapplication.ui.common.Anim;
 import com.example.myapplication.data.DonationDao;
 import com.example.myapplication.data.UserDao;
 import com.example.myapplication.model.Donation;
 import com.example.myapplication.model.User;
 import com.example.myapplication.ui.common.UiUtils;
+import com.example.myapplication.util.Async;
 import com.example.myapplication.util.ImageUtils;
 import com.example.myapplication.util.SessionManager;
 import com.example.myapplication.util.Validator;
@@ -52,9 +54,10 @@ public class AddEditDonationActivity extends AppCompatActivity {
     private SessionManager session;
     private DonationDao dao;
     private Donation editing;
-    /** Photo picked in this session and not yet saved; deleted if the user leaves. */
-    private String newImagePath;
-    private boolean saved;
+    /** Photo picked in this session, compressed and ready to upload. */
+    private Uri newPhotoUri;
+    private DonationDao.Photo newPhoto;
+    private View btnSave;
 
     private final ActivityResultLauncher<PickVisualMediaRequest> pickPhoto =
             registerForActivityResult(new ActivityResultContracts.PickVisualMedia(), this::onPhotoPicked);
@@ -69,20 +72,12 @@ public class AddEditDonationActivity extends AppCompatActivity {
             return;
         }
         setContentView(R.layout.activity_add_edit_donation);
-        dao = new DonationDao(this);
-
+        dao = new DonationDao();
         long id = getIntent().getLongExtra(EXTRA_ID, -1);
-        if (id > 0) {
-            editing = dao.getById(id);
-            if (editing == null || editing.donorId != session.getUserId()) {
-                Toast.makeText(this, "Listing not found", Toast.LENGTH_SHORT).show();
-                finish();
-                return;
-            }
-        }
+
         UiUtils.setupEdgeToEdge(this, findViewById(R.id.root), findViewById(R.id.toolbar), true);
         UiUtils.setupToolbar(this, findViewById(R.id.toolbar),
-                getString(editing != null ? R.string.edit_donation : R.string.add_donation), true);
+                getString(id > 0 ? R.string.edit_donation : R.string.add_donation), true);
 
         tilTitle = findViewById(R.id.tilTitle);
         tilCategory = findViewById(R.id.tilCategory);
@@ -115,16 +110,32 @@ public class AddEditDonationActivity extends AppCompatActivity {
         btnSave.setOnClickListener(v -> save());
         showPhoto(false);
 
-        if (savedInstanceState != null) {
-            newImagePath = savedInstanceState.getString(STATE_NEW_IMAGE);
+        boolean restoring = savedInstanceState != null;
+        if (restoring) {
+            String uri = savedInstanceState.getString(STATE_NEW_IMAGE);
+            if (uri != null) onPhotoPicked(Uri.parse(uri));
         }
-        if (editing != null && savedInstanceState == null) {
-            fill(editing);
-        } else if (editing == null && savedInstanceState == null) {
-            User me = new UserDao(this).getById(session.getUserId());
-            if (me != null) UiUtils.setText(tilLocation, me.city);
+        if (id > 0) {
+            btnSave.setEnabled(false);
+            Async.run(this, () -> dao.getById(id), d -> {
+                if (d == null || d.donorId != session.getUserId()) {
+                    Toast.makeText(this, "Listing not found", Toast.LENGTH_SHORT).show();
+                    finish();
+                    return;
+                }
+                editing = d;
+                btnSave.setEnabled(true);
+                if (!restoring) fill(d);
+                if (newPhotoUri == null && d.hasImage) {
+                    showPhoto(true);
+                    ImageUtils.loadDonationPhoto(ivPhoto, d.id, true, d.updatedAt, false);
+                }
+            });
+        } else if (!restoring) {
+            Async.run(this, () -> new UserDao().getById(session.getUserId()), me -> {
+                if (me != null && UiUtils.text(tilLocation).isEmpty()) UiUtils.setText(tilLocation, me.city);
+            }, error -> { });
         }
-        showPhoto(currentImagePath());
     }
 
     private void fill(Donation d) {
@@ -153,12 +164,10 @@ public class AddEditDonationActivity extends AppCompatActivity {
                 Snackbar.LENGTH_SHORT).show());
     }
 
-    private void showPhoto(String path) {
-        boolean has = path != null && new java.io.File(path).exists();
+    private void showPhoto(boolean has) {
         ivPhoto.setVisibility(has ? View.VISIBLE : View.GONE);
         photoPlaceholder.setVisibility(has ? View.GONE : View.VISIBLE);
         btnChangePhoto.setVisibility(has ? View.VISIBLE : View.GONE);
-        if (has) ImageUtils.load(ivPhoto, path, 1080);
     }
 
     private String selectedCondition() {
@@ -190,8 +199,8 @@ public class AddEditDonationActivity extends AppCompatActivity {
             return;
         }
 
-        Donation d = editing != null ? editing : new Donation();
-        String oldImage = d.imagePath;
+        Donation d = new Donation();
+        if (editing != null) d.id = editing.id;
         d.donorId = session.getUserId();
         d.title = title;
         d.category = category;
@@ -199,7 +208,8 @@ public class AddEditDonationActivity extends AppCompatActivity {
         d.description = description;
         d.quantity = Integer.parseInt(qtyText);
         d.location = UiUtils.text(tilLocation).trim();
-        d.imagePath = currentImagePath();
+        DonationDao.Photo photo = newPhoto;
+        boolean isEdit = editing != null;
 
         Anim.buttonLoading(btnSave, true);
         Async.run(this, () -> isEdit ? dao.update(d, photo) : (dao.insert(d, photo) > 0 ? null : "Couldn't save. Try again."),
@@ -222,15 +232,6 @@ public class AddEditDonationActivity extends AppCompatActivity {
     @Override
     protected void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
-        outState.putString(STATE_NEW_IMAGE, newImagePath);
-    }
-
-    @Override
-    protected void onDestroy() {
-        // Leaving without saving: drop the unused photo copy.
-        if (isFinishing() && !saved && newImagePath != null) {
-            ImageUtils.deleteImage(newImagePath);
-        }
-        super.onDestroy();
+        if (newPhotoUri != null) outState.putString(STATE_NEW_IMAGE, newPhotoUri.toString());
     }
 }

@@ -13,10 +13,12 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.example.myapplication.R;
+import com.example.myapplication.ui.common.Anim;
 import com.example.myapplication.data.NotificationDao;
 import com.example.myapplication.model.AppNotification;
 import com.example.myapplication.ui.common.NotificationAdapter;
 import com.example.myapplication.ui.common.UiUtils;
+import com.example.myapplication.util.Async;
 import com.example.myapplication.util.SessionManager;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
@@ -41,7 +43,7 @@ public class NotificationsActivity extends AppCompatActivity {
         UiUtils.setupEdgeToEdge(this, findViewById(R.id.root), findViewById(R.id.toolbar), true);
         UiUtils.setupToolbar(this, findViewById(R.id.toolbar), "Notifications", true);
         userId = session.getUserId();
-        dao = new NotificationDao(this);
+        dao = new NotificationDao();
 
         ((ImageView) findViewById(R.id.ivEmpty)).setImageResource(R.drawable.ic_notifications);
         ((TextView) findViewById(R.id.tvEmptyTitle)).setText("You're all caught up");
@@ -53,11 +55,9 @@ public class NotificationsActivity extends AppCompatActivity {
         recycler.addItemDecoration(new DividerItemDecoration(this, DividerItemDecoration.VERTICAL));
         adapter = new NotificationAdapter();
         recycler.setAdapter(adapter);
-        load();
-
-        // Seen now: mark read so the badge clears, while this list still shows them as new.
-        dao.markAllRead(userId);
+        Anim.skeleton(recycler, 5);
         NotificationManagerCompat.from(this).cancelAll();
+        load(true);
     }
 
     private void load(boolean markRead) {
@@ -84,10 +84,10 @@ public class NotificationsActivity extends AppCompatActivity {
             new MaterialAlertDialogBuilder(this)
                     .setTitle("Clear all notifications?")
                     .setNegativeButton(R.string.cancel, null)
-                    .setPositiveButton("Clear", (d, w) -> {
+                    .setPositiveButton("Clear", (d, w) -> Async.run(this, () -> {
                         dao.clearAll(userId);
-                        load();
-                    })
+                        return true;
+                    }, done -> load(false)))
                     .show();
             return true;
         }

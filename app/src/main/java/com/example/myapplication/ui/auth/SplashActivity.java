@@ -10,16 +10,18 @@ import android.widget.TextView;
 import androidx.appcompat.app.AppCompatActivity;
 
 import com.example.myapplication.R;
+import com.example.myapplication.ui.common.Anim;
 import com.example.myapplication.data.UserDao;
-import com.example.myapplication.model.User;
 import com.example.myapplication.ui.common.UiUtils;
+import com.example.myapplication.util.Async;
 import com.example.myapplication.util.SessionManager;
 
 public class SplashActivity extends AppCompatActivity {
 
-    private static final long SPLASH_MS = 1400;
+    private static final long SPLASH_MS = 1200;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable next = this::route;
+    private SessionManager session;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -32,7 +34,9 @@ public class SplashActivity extends AppCompatActivity {
         logo.setScaleX(0.6f);
         logo.setScaleY(0.6f);
         logo.setAlpha(0f);
-        logo.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(600).start();
+        logo.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(600)
+                .setInterpolator(new android.view.animation.OvershootInterpolator(1.6f))
+                .withEndAction(() -> Anim.float_(logo)).start();
         findViewById(R.id.appName).setAlpha(0f);
         findViewById(R.id.appName).animate().alpha(1f).setStartDelay(300).setDuration(500).start();
         findViewById(R.id.tagline).setAlpha(0f);
@@ -43,14 +47,20 @@ public class SplashActivity extends AppCompatActivity {
     }
 
     private void route() {
-        SessionManager session = new SessionManager(this);
-        if (session.isLoggedIn()) {
-            // Re-check the account: it may have been deactivated or deleted by an admin.
-            User user = new UserDao(this).getById(session.getUserId());
+        if (!session.isLoggedIn()) {
+            startActivity(new Intent(this, LoginActivity.class));
+            finish();
+            return;
+        }
+        showError(null);
+        // Re-check the account online: it may have been deactivated or deleted by an admin.
+        Async.run(this, () -> new UserDao().getById(session.getUserId()), user -> {
             if (user != null && user.active) {
+                session.login(user.id, user.role, user.name, user.email);
                 Navigator.openHome(this, user.role);
-                finish();
-                return;
+            } else {
+                session.logout();
+                startActivity(new Intent(this, LoginActivity.class));
             }
             finish();
         }, this::showError);

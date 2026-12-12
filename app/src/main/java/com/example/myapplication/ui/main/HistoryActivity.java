@@ -10,6 +10,7 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.example.myapplication.R;
+import com.example.myapplication.ui.common.Anim;
 import com.example.myapplication.data.RequestDao;
 import com.example.myapplication.model.DonationRequest;
 import com.example.myapplication.model.ImpactStats;
@@ -17,6 +18,7 @@ import com.example.myapplication.model.User;
 import com.example.myapplication.ui.common.RequestAdapter;
 import com.example.myapplication.ui.common.UiUtils;
 import com.example.myapplication.ui.donation.DonationDetailActivity;
+import com.example.myapplication.util.Async;
 import com.example.myapplication.util.SessionManager;
 
 import java.util.List;
@@ -58,6 +60,7 @@ public class HistoryActivity extends AppCompatActivity {
                 });
         adapter.setViewerId(me);
         recycler.setAdapter(adapter);
+        Anim.skeleton(recycler, 4);
 
         Async.run(this, () -> new Object[]{dao.getStats(me, role), dao.getHistory(me)}, r -> {
             ImpactStats stats = (ImpactStats) r[0];

@@ -14,6 +14,7 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.example.myapplication.R;
+import com.example.myapplication.ui.common.Anim;
 import com.example.myapplication.data.DonationDao;
 import com.example.myapplication.data.RequestDao;
 import com.example.myapplication.model.Donation;
@@ -22,6 +23,7 @@ import com.example.myapplication.model.User;
 import com.example.myapplication.ui.common.DonationAdapter;
 import com.example.myapplication.ui.donation.AddEditDonationActivity;
 import com.example.myapplication.ui.donation.DonationDetailActivity;
+import com.example.myapplication.util.Async;
 import com.example.myapplication.util.SessionManager;
 import com.google.android.material.button.MaterialButton;
 
@@ -68,6 +70,7 @@ public class HomeFragment extends Fragment {
         RecyclerView rv = view.findViewById(R.id.rvRecent);
         rv.setLayoutManager(new LinearLayoutManager(requireContext()));
         rv.setAdapter(recentAdapter);
+        Anim.skeleton(rv, 3);
         view.findViewById(R.id.btnSeeAll).setOnClickListener(v -> openBrowse());
     }
 
@@ -83,8 +86,14 @@ public class HomeFragment extends Fragment {
         load();
     }
 
+    /** Everything the home tab shows, fetched together in the background. */
+    private static class HomeData {
+        ImpactStats mine, all;
+        List<Donation> recent;
+    }
+
     private void load() {
-        RequestDao requests = new RequestDao(requireContext());
+        long me = session.getUserId();
         String role = session.getRole();
         Async.run(this, () -> {
             RequestDao requests = new RequestDao();

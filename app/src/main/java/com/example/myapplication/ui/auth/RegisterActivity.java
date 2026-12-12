@@ -8,9 +8,11 @@ import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
 
 import com.example.myapplication.R;
+import com.example.myapplication.ui.common.Anim;
 import com.example.myapplication.data.UserDao;
 import com.example.myapplication.model.User;
 import com.example.myapplication.ui.common.UiUtils;
+import com.example.myapplication.util.Async;
 import com.example.myapplication.util.SessionManager;
 import com.example.myapplication.util.Validator;
 import com.google.android.material.button.MaterialButtonToggleGroup;
@@ -73,11 +75,6 @@ public class RegisterActivity extends AppCompatActivity {
             return;
         }
 
-        UserDao dao = new UserDao(this);
-        if (dao.emailExists(email)) {
-            UiUtils.check(tilEmail, "An account with this email already exists");
-            return;
-        }
         String role = roleToggle.getCheckedButtonId() == R.id.btnRoleReceiver
                 ? User.ROLE_RECEIVER : User.ROLE_DONOR;
         View button = findViewById(R.id.btnRegister);

@@ -13,12 +13,14 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.example.myapplication.R;
+import com.example.myapplication.ui.common.Anim;
 import com.example.myapplication.data.RequestDao;
 import com.example.myapplication.model.DonationRequest;
 import com.example.myapplication.ui.common.RequestActions;
 import com.example.myapplication.ui.common.RequestAdapter;
 import com.example.myapplication.ui.common.UiUtils;
 import com.example.myapplication.ui.donation.DonationDetailActivity;
+import com.example.myapplication.util.Async;
 import com.example.myapplication.util.SessionManager;
 import com.google.android.material.chip.Chip;
 import com.google.android.material.chip.ChipGroup;
@@ -59,7 +61,7 @@ public class MyRequestsFragment extends Fragment {
         ((TextView) view.findViewById(R.id.tvEmptyBody))
                 .setText("Browse available items and request what you need.");
 
-        RequestActions actions = new RequestActions(this, view, this::load);
+        RequestActions actions = new RequestActions(requireActivity(), view, this::load);
         adapter = new RequestAdapter(RequestAdapter.Mode.RECEIVER, new RequestAdapter.Listener() {
             @Override
             public void onOpen(DonationRequest r) {
@@ -73,6 +75,7 @@ public class MyRequestsFragment extends Fragment {
         });
         recycler.setLayoutManager(new LinearLayoutManager(requireContext()));
         recycler.setAdapter(adapter);
+        Anim.skeleton(recycler, 4);
 
         ChipGroup chips = view.findViewById(R.id.chipGroup);
         for (int i = 0; i < FILTERS.length; i++) {
@@ -95,8 +98,13 @@ public class MyRequestsFragment extends Fragment {
 
     private void load() {
         if (!isAdded()) return;
-        List<DonationRequest> all = new RequestDao(requireContext())
-                .getForReceiver(session.getUserId(), null);
+        String f = filter;
+        Async.run(this, () -> new RequestDao().getForReceiver(session.getUserId()),
+                all -> show(all, f));
+        if (getActivity() instanceof MainActivity) ((MainActivity) getActivity()).refreshBadge();
+    }
+
+    private void show(List<DonationRequest> all, String filter) {
         List<DonationRequest> shown = new ArrayList<>();
         for (DonationRequest r : all) {
             if (filter == null
@@ -108,6 +116,5 @@ public class MyRequestsFragment extends Fragment {
         }
         adapter.submit(shown);
         UiUtils.showEmpty(empty, recycler, shown.isEmpty());
-        if (getActivity() instanceof MainActivity) ((MainActivity) getActivity()).refreshBadge();
     }
 }

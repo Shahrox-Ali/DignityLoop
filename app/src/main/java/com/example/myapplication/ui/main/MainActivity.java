@@ -17,12 +17,14 @@ import androidx.core.content.ContextCompat;
 import androidx.fragment.app.Fragment;
 
 import com.example.myapplication.R;
+import com.example.myapplication.ui.common.Anim;
 import com.example.myapplication.data.NotificationDao;
 import com.example.myapplication.data.UserDao;
 import com.example.myapplication.model.User;
 import com.example.myapplication.ui.auth.Navigator;
 import com.example.myapplication.ui.common.UiUtils;
 import com.example.myapplication.ui.donation.AddEditDonationActivity;
+import com.example.myapplication.util.Async;
 import com.example.myapplication.util.NotificationHelper;
 import com.example.myapplication.util.SessionManager;
 import com.google.android.material.bottomnavigation.BottomNavigationView;
@@ -38,28 +40,24 @@ public class MainActivity extends AppCompatActivity {
     private ExtendedFloatingActionButton fab;
     private TextView notificationBadge;
     private boolean isDonor;
+    private int lastUnread;
 
     private final ActivityResultLauncher<String> notificationPermission =
             registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {
-                if (granted) showUnreadSummary();
+                if (granted) NotificationHelper.showUnreadSummary(this, lastUnread);
             });
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         session = new SessionManager(this);
-        User user = new UserDao(this).getById(session.getUserId());
-        if (user == null || !user.active || user.isAdmin()) {
-            // Session is stale (account removed/deactivated) or belongs to the admin screen.
-            if (user != null && user.isAdmin() && user.active) {
-                Navigator.openHome(this, user.role);
-            } else {
-                Navigator.logout(this);
-            }
+        if (!session.isLoggedIn() || User.ROLE_ADMIN.equals(session.getRole())) {
+            if (session.isLoggedIn()) Navigator.openHome(this, session.getRole());
+            else Navigator.logout(this);
             finish();
             return;
         }
-        isDonor = user.isDonor();
+        isDonor = User.ROLE_DONOR.equals(session.getRole());
 
         setContentView(R.layout.activity_main);
         UiUtils.setupEdgeToEdge(this, findViewById(R.id.root), findViewById(R.id.toolbar), false);
@@ -79,9 +77,15 @@ public class MainActivity extends AppCompatActivity {
                 ? savedInstanceState.getInt(STATE_TAB, R.id.nav_home) : R.id.nav_home;
         bottomNav.setSelectedItemId(tab);
 
-        if (savedInstanceState == null) {
-            askNotificationPermissionThenSummarise();
-        }
+        // The account may have been deactivated or deleted by an admin since the last visit.
+        Async.run(this, () -> new UserDao().getById(session.getUserId()), user -> {
+            if (user == null || !user.active) {
+                Navigator.logout(this);
+                finish();
+            }
+        }, error -> { /* offline: the screens show their own retry */ });
+
+        if (savedInstanceState == null) askNotificationPermission();
     }
 
     private void showTab(int id) {
@@ -105,6 +109,7 @@ public class MainActivity extends AppCompatActivity {
                 ? View.VISIBLE : View.GONE);
         getSupportFragmentManager().beginTransaction()
                 .setReorderingAllowed(true)
+                .setCustomAnimations(R.anim.tab_fade_in, R.anim.tab_fade_out)
                 .replace(R.id.container, f)
                 .commit();
     }
@@ -149,24 +154,22 @@ public class MainActivity extends AppCompatActivity {
     }
 
     public void refreshBadge() {
-        if (notificationBadge == null) return;
-        int unread = new NotificationDao(this).unreadCount(session.getUserId());
-        notificationBadge.setVisibility(unread > 0 ? View.VISIBLE : View.GONE);
-        notificationBadge.setText(unread > 99 ? "99+" : String.valueOf(unread));
+        Async.run(this, () -> new NotificationDao().unreadCount(session.getUserId()), unread -> {
+            lastUnread = unread;
+            if (notificationBadge == null) return;
+            notificationBadge.setVisibility(unread > 0 ? View.VISIBLE : View.GONE);
+            notificationBadge.setText(unread > 99 ? "99+" : String.valueOf(unread));
+        }, error -> { /* badge is optional */ });
     }
 
-    private void askNotificationPermissionThenSummarise() {
+    private void askNotificationPermission() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
                 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED) {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS);
         } else {
-            showUnreadSummary();
+            Async.run(this, () -> new NotificationDao().unreadCount(session.getUserId()),
+                    unread -> NotificationHelper.showUnreadSummary(this, unread), error -> { });
         }
-    }
-
-    private void showUnreadSummary() {
-        int unread = new NotificationDao(this).unreadCount(session.getUserId());
-        NotificationHelper.showUnreadSummary(this, unread);
     }
 }
