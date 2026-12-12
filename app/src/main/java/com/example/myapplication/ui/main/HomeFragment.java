@@ -86,31 +86,35 @@ public class HomeFragment extends Fragment {
     private void load() {
         RequestDao requests = new RequestDao(requireContext());
         String role = session.getRole();
-        ImpactStats mine = requests.getStats(session.getUserId(), role);
-        ImpactStats all = requests.getStats(-1, null);
-
-        if (User.ROLE_DONOR.equals(role)) {
-            stat(R.id.statMine1, mine.listings, "Listings");
-            stat(R.id.statMine2, mine.itemsDonated, "Items donated");
-            stat(R.id.statMine3, mine.pendingRequests, "Pending requests");
-        } else {
-            stat(R.id.statMine1, mine.pendingRequests, "Pending requests");
-            stat(R.id.statMine2, mine.itemsDonated, "Items received");
-            stat(R.id.statMine3, mine.successfulDonations, "Completed");
-        }
-        stat(R.id.statAll1, all.itemsDonated, "Items donated");
-        stat(R.id.statAll2, all.successfulDonations, "Successful donations");
-        stat(R.id.statAll3, all.listings, "Listings");
-
-        List<Donation> recent = new DonationDao(requireContext()).searchAvailable(null, null);
-        if (recent.size() > 5) recent = recent.subList(0, 5);
-        recentAdapter.submit(recent);
-        root.findViewById(R.id.tvNoRecent).setVisibility(recent.isEmpty() ? View.VISIBLE : View.GONE);
+        Async.run(this, () -> {
+            RequestDao requests = new RequestDao();
+            HomeData d = new HomeData();
+            d.mine = requests.getStats(me, role);
+            d.all = requests.getStats(-1, null);
+            d.recent = new DonationDao().searchAvailable(null, null, 5);
+            return d;
+        }, d -> {
+            if (User.ROLE_DONOR.equals(role)) {
+                stat(R.id.statMine1, d.mine.listings, "Listings");
+                stat(R.id.statMine2, d.mine.itemsDonated, "Items donated");
+                stat(R.id.statMine3, d.mine.pendingRequests, "Pending requests");
+            } else {
+                stat(R.id.statMine1, d.mine.pendingRequests, "Pending requests");
+                stat(R.id.statMine2, d.mine.itemsDonated, "Items received");
+                stat(R.id.statMine3, d.mine.successfulDonations, "Completed");
+            }
+            stat(R.id.statAll1, d.all.itemsDonated, "Items donated");
+            stat(R.id.statAll2, d.all.successfulDonations, "Successful donations");
+            stat(R.id.statAll3, d.all.listings, "Listings");
+            recentAdapter.submit(d.recent);
+            Anim.reveal(root.findViewById(R.id.rvRecent));
+            root.findViewById(R.id.tvNoRecent).setVisibility(d.recent.isEmpty() ? View.VISIBLE : View.GONE);
+        });
     }
 
     private void stat(int includeId, int value, String label) {
         View v = root.findViewById(includeId);
-        ((TextView) v.findViewById(R.id.tvValue)).setText(String.valueOf(value));
+        Anim.countUp(v.findViewById(R.id.tvValue), value);
         ((TextView) v.findViewById(R.id.tvLabel)).setText(label);
     }
 }

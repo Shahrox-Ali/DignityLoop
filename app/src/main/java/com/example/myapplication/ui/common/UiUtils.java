@@ -130,5 +130,13 @@ public final class UiUtils {
     public static void showEmpty(View emptyView, View list, boolean empty) {
         emptyView.setVisibility(empty ? View.VISIBLE : View.GONE);
         list.setVisibility(empty ? View.GONE : View.VISIBLE);
+        if (empty && !wasVisible) {
+            Anim.enter(emptyView, 0);
+            View icon = emptyView.findViewById(com.example.myapplication.R.id.ivEmpty);
+            if (icon != null && icon.getTag(com.example.myapplication.R.id.image_key) == null) {
+                icon.setTag(com.example.myapplication.R.id.image_key, Boolean.TRUE);
+                Anim.float_(icon);
+            }
+        }
     }
 }

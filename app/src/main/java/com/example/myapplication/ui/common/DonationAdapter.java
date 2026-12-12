@@ -65,7 +65,7 @@ public class DonationAdapter extends RecyclerView.Adapter<DonationAdapter.VH> {
             h.sub.setText("by " + d.donorName + where);
         }
         UiUtils.styleDonationStatus(h.status, d);
-        ImageUtils.load(h.image, d.imagePath, 256);
+        ImageUtils.loadDonationPhoto(h.image, d.id, d.hasImage, d.updatedAt, true);
 
         boolean owner = mode == Mode.OWNER;
         boolean editable = owner && !Donation.STATUS_REMOVED.equals(d.status);

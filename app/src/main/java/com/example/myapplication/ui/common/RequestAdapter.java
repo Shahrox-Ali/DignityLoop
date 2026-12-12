@@ -84,7 +84,7 @@ public class RequestAdapter extends RecyclerView.Adapter<RequestAdapter.VH> {
         DonationRequest r = items.get(position);
         h.title.setText(r.donationTitle);
         UiUtils.styleRequestStatus(h.status, r.status);
-        ImageUtils.load(h.image, r.donationImage, 160);
+        ImageUtils.loadDonationPhoto(h.image, r.donationId, r.donationHasImage, r.donationUpdatedAt, true);
 
         String qty = r.quantity + (r.quantity == 1 ? " item" : " items");
         String when = Formats.relative(r.updatedAt);

@@ -38,16 +38,8 @@ public class HistoryActivity extends AppCompatActivity {
 
         long me = session.getUserId();
         boolean donor = User.ROLE_DONOR.equals(session.getRole());
-        RequestDao dao = new RequestDao(this);
-        ImpactStats stats = dao.getStats(me, session.getRole());
-
-        TextView header = findViewById(R.id.tvHeader);
-        header.setVisibility(View.VISIBLE);
-        header.setText(donor
-                ? "You've given " + stats.itemsDonated + " item(s) across "
-                + stats.successfulDonations + " successful donation(s). Thank you!"
-                : "You've received " + stats.itemsDonated + " item(s) across "
-                + stats.successfulDonations + " completed request(s).");
+        RequestDao dao = new RequestDao();
+        String role = session.getRole();
 
         ((ImageView) findViewById(R.id.ivEmpty)).setImageResource(R.drawable.ic_history);
         ((TextView) findViewById(R.id.tvEmptyTitle)).setText("No completed donations yet");
@@ -67,8 +59,18 @@ public class HistoryActivity extends AppCompatActivity {
         adapter.setViewerId(me);
         recycler.setAdapter(adapter);
 
-        List<DonationRequest> list = dao.getHistory(me);
-        adapter.submit(list);
-        UiUtils.showEmpty(findViewById(R.id.emptyView), recycler, list.isEmpty());
+        Async.run(this, () -> new Object[]{dao.getStats(me, role), dao.getHistory(me)}, r -> {
+            ImpactStats stats = (ImpactStats) r[0];
+            @SuppressWarnings("unchecked") List<DonationRequest> list = (List<DonationRequest>) r[1];
+            TextView header = findViewById(R.id.tvHeader);
+            header.setVisibility(View.VISIBLE);
+            header.setText(donor
+                    ? "You've given " + stats.itemsDonated + " item(s) across "
+                    + stats.successfulDonations + " successful donation(s). Thank you!"
+                    : "You've received " + stats.itemsDonated + " item(s) across "
+                    + stats.successfulDonations + " completed request(s).");
+            adapter.submit(list);
+            UiUtils.showEmpty(findViewById(R.id.emptyView), recycler, list.isEmpty());
+        });
     }
 }

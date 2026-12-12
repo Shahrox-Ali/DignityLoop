@@ -95,6 +95,7 @@ public class AddEditDonationActivity extends AppCompatActivity {
         ivPhoto = findViewById(R.id.ivPhoto);
         photoPlaceholder = findViewById(R.id.photoPlaceholder);
         btnChangePhoto = findViewById(R.id.btnChangePhoto);
+        btnSave = findViewById(R.id.btnSave);
 
         acCategory.setAdapter(new ArrayAdapter<>(this,
                 android.R.layout.simple_list_item_1, Donation.CATEGORIES));
@@ -111,7 +112,8 @@ public class AddEditDonationActivity extends AppCompatActivity {
                 .build());
         findViewById(R.id.photoFrame).setOnClickListener(pick);
         btnChangePhoto.setOnClickListener(pick);
-        findViewById(R.id.btnSave).setOnClickListener(v -> save());
+        btnSave.setOnClickListener(v -> save());
+        showPhoto(false);
 
         if (savedInstanceState != null) {
             newImagePath = savedInstanceState.getString(STATE_NEW_IMAGE);
@@ -136,25 +138,19 @@ public class AddEditDonationActivity extends AppCompatActivity {
         UiUtils.setText(tilQuantity, String.valueOf(d.quantity));
         UiUtils.setText(tilLocation, d.location);
         cbQuality.setChecked(true);
-        ((com.google.android.material.button.MaterialButton) findViewById(R.id.btnSave))
-                .setText(R.string.save);
-    }
-
-    private String currentImagePath() {
-        if (newImagePath != null) return newImagePath;
-        return editing != null ? editing.imagePath : null;
+        ((com.google.android.material.button.MaterialButton) btnSave).setText(R.string.save);
     }
 
     private void onPhotoPicked(Uri uri) {
         if (uri == null) return;
-        String path = ImageUtils.saveToInternal(this, uri);
-        if (path == null) {
-            Snackbar.make(findViewById(R.id.root), "Couldn't load that photo", Snackbar.LENGTH_SHORT).show();
-            return;
-        }
-        if (newImagePath != null) ImageUtils.deleteImage(newImagePath);
-        newImagePath = path;
-        showPhoto(path);
+        Context app = getApplicationContext();
+        Async.run(this, () -> ImageUtils.preparePhoto(app, uri), photo -> {
+            newPhotoUri = uri;
+            newPhoto = photo;
+            showPhoto(true);
+            ImageUtils.showBitmap(ivPhoto, ImageUtils.decode(photo.full));
+        }, error -> Snackbar.make(findViewById(R.id.root), "Couldn't load that photo",
+                Snackbar.LENGTH_SHORT).show());
     }
 
     private void showPhoto(String path) {
@@ -205,27 +201,22 @@ public class AddEditDonationActivity extends AppCompatActivity {
         d.location = UiUtils.text(tilLocation).trim();
         d.imagePath = currentImagePath();
 
-        if (editing != null) {
-            String error = dao.update(d);
-            if (error != null) {
-                UiUtils.check(tilQuantity, error.contains("quantity") ? error : null);
-                Snackbar.make(findViewById(R.id.root), error, Snackbar.LENGTH_LONG).show();
-                d.imagePath = oldImage;
-                return;
-            }
-            if (newImagePath != null && oldImage != null && !oldImage.equals(newImagePath)) {
-                ImageUtils.deleteImage(oldImage);
-            }
-            Toast.makeText(this, "Listing updated", Toast.LENGTH_SHORT).show();
-        } else {
-            if (dao.insert(d) <= 0) {
-                Snackbar.make(findViewById(R.id.root), "Couldn't save. Try again.", Snackbar.LENGTH_LONG).show();
-                return;
-            }
-            Toast.makeText(this, "Thank you! Your donation is live.", Toast.LENGTH_SHORT).show();
-        }
-        saved = true;
-        finish();
+        Anim.buttonLoading(btnSave, true);
+        Async.run(this, () -> isEdit ? dao.update(d, photo) : (dao.insert(d, photo) > 0 ? null : "Couldn't save. Try again."),
+                error -> {
+                    Anim.buttonLoading(btnSave, false);
+                    if (error != null) {
+                        UiUtils.check(tilQuantity, error.contains("quantity") ? error : null);
+                        Snackbar.make(findViewById(R.id.root), error, Snackbar.LENGTH_LONG).show();
+                        return;
+                    }
+                    Toast.makeText(this, isEdit ? "Listing updated" : "Thank you! Your donation is live.",
+                            Toast.LENGTH_SHORT).show();
+                    finish();
+                }, error -> {
+                    Anim.buttonLoading(btnSave, false);
+                    Snackbar.make(findViewById(R.id.root), error, Snackbar.LENGTH_LONG).show();
+                });
     }
 
     @Override

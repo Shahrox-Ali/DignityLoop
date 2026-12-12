@@ -1,6 +1,7 @@
 package com.example.myapplication.ui.auth;
 
 import android.os.Bundle;
+import android.view.View;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -79,15 +80,21 @@ public class RegisterActivity extends AppCompatActivity {
         }
         String role = roleToggle.getCheckedButtonId() == R.id.btnRoleReceiver
                 ? User.ROLE_RECEIVER : User.ROLE_DONOR;
-        long id = dao.register(name, email, phone, city, password, role);
-        if (id <= 0) {
-            Snackbar.make(findViewById(R.id.root), "Couldn't create the account. Try again.",
-                    Snackbar.LENGTH_LONG).show();
-            return;
-        }
-        new SessionManager(this).login(id, role, name, email.toLowerCase());
-        Toast.makeText(this, "Welcome to DignityLoop, " + name + "!", Toast.LENGTH_SHORT).show();
-        Navigator.openHome(this, role);
-        finish();
+        View button = findViewById(R.id.btnRegister);
+        Anim.buttonLoading(button, true);
+        Async.run(this, () -> new UserDao().register(name, email, phone, city, password, role), id -> {
+            Anim.buttonLoading(button, false);
+            if (id <= 0) {
+                UiUtils.check(tilEmail, "An account with this email already exists");
+                return;
+            }
+            new SessionManager(this).login(id, role, name, email.toLowerCase());
+            Toast.makeText(this, "Welcome to DignityLoop, " + name + "!", Toast.LENGTH_SHORT).show();
+            Navigator.openHome(this, role);
+            finish();
+        }, error -> {
+            Anim.buttonLoading(button, false);
+            Snackbar.make(findViewById(R.id.root), error, Snackbar.LENGTH_LONG).show();
+        });
     }
 }

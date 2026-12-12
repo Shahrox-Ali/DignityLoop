@@ -5,6 +5,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
+import android.widget.TextView;
 
 import androidx.appcompat.app.AppCompatActivity;
 
@@ -24,7 +25,8 @@ public class SplashActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_splash);
-        UiUtils.setupEdgeToEdge(this, findViewById(R.id.root), null, true);
+        UiUtils.setupEdgeToEdge(this, findViewById(R.id.root), null, true, true);
+        session = new SessionManager(this);
 
         View logo = findViewById(R.id.logoFrame);
         logo.setScaleX(0.6f);
@@ -35,6 +37,7 @@ public class SplashActivity extends AppCompatActivity {
         findViewById(R.id.appName).animate().alpha(1f).setStartDelay(300).setDuration(500).start();
         findViewById(R.id.tagline).setAlpha(0f);
         findViewById(R.id.tagline).animate().alpha(1f).setStartDelay(500).setDuration(500).start();
+        findViewById(R.id.btnRetry).setOnClickListener(v -> route());
 
         handler.postDelayed(next, SPLASH_MS);
     }
@@ -49,10 +52,17 @@ public class SplashActivity extends AppCompatActivity {
                 finish();
                 return;
             }
-            session.logout();
-        }
-        startActivity(new Intent(this, LoginActivity.class));
-        finish();
+            finish();
+        }, this::showError);
+    }
+
+    private void showError(String error) {
+        boolean has = error != null;
+        TextView tv = findViewById(R.id.tvSplashError);
+        tv.setText(error);
+        tv.setVisibility(has ? View.VISIBLE : View.GONE);
+        findViewById(R.id.btnRetry).setVisibility(has ? View.VISIBLE : View.GONE);
+        findViewById(R.id.splashProgress).setVisibility(has ? View.GONE : View.VISIBLE);
     }
 
     @Override

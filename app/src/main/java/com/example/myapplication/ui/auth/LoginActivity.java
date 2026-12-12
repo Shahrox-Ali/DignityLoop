@@ -2,6 +2,8 @@ package com.example.myapplication.ui.auth;
 
 import android.content.Intent;
 import android.os.Bundle;
+import android.view.View;
+import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
 
 import androidx.appcompat.app.AppCompatActivity;
@@ -30,11 +32,10 @@ public class LoginActivity extends AppCompatActivity {
 
         tilEmail = findViewById(R.id.tilEmail);
         tilPassword = findViewById(R.id.tilPassword);
+        btnLogin = findViewById(R.id.btnLogin);
+        UiUtils.setText(tilEmail, session.getLastEmail());
 
-        String prefill = getIntent().getStringExtra(EXTRA_EMAIL);
-        UiUtils.setText(tilEmail, prefill != null ? prefill : session.getLastEmail());
-
-        findViewById(R.id.btnLogin).setOnClickListener(v -> attemptLogin());
+        btnLogin.setOnClickListener(v -> attemptLogin());
         tilPassword.getEditText().setOnEditorActionListener((v, actionId, e) -> {
             if (actionId == EditorInfo.IME_ACTION_DONE) {
                 attemptLogin();
@@ -42,6 +43,10 @@ public class LoginActivity extends AppCompatActivity {
             }
             return false;
         });
+        if (savedInstanceState == null) {
+            ViewGroup content = findViewById(R.id.root);
+            animateChildren(content);
+        }
         findViewById(R.id.btnGoRegister).setOnClickListener(v ->
                 startActivity(new Intent(this, RegisterActivity.class)));
     }
@@ -53,13 +58,19 @@ public class LoginActivity extends AppCompatActivity {
         ok &= UiUtils.check(tilPassword, password.isEmpty() ? "Password is required" : null);
         if (!ok) return;
 
-        UserDao.LoginResult result = new UserDao(this).login(email, password);
-        if (result.user == null) {
-            Snackbar.make(findViewById(R.id.root), result.error, Snackbar.LENGTH_LONG).show();
-            return;
-        }
-        session.login(result.user.id, result.user.role, result.user.name, result.user.email);
-        Navigator.openHome(this, result.user.role);
-        finish();
+        Anim.buttonLoading(btnLogin, true);
+        Async.run(this, () -> new UserDao().login(email, password), result -> {
+            Anim.buttonLoading(btnLogin, false);
+            if (result.user == null) {
+                Snackbar.make(findViewById(R.id.root), result.error, Snackbar.LENGTH_LONG).show();
+                return;
+            }
+            session.login(result.user.id, result.user.role, result.user.name, result.user.email);
+            Navigator.openHome(this, result.user.role);
+            finish();
+        }, error -> {
+            Anim.buttonLoading(btnLogin, false);
+            Snackbar.make(findViewById(R.id.root), error, Snackbar.LENGTH_LONG).show();
+        });
     }
 }

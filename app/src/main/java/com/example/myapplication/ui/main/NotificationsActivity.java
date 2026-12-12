@@ -60,10 +60,16 @@ public class NotificationsActivity extends AppCompatActivity {
         NotificationManagerCompat.from(this).cancelAll();
     }
 
-    private void load() {
-        List<AppNotification> list = dao.getForUser(userId);
-        adapter.submit(list);
-        UiUtils.showEmpty(findViewById(R.id.emptyView), recycler, list.isEmpty());
+    private void load(boolean markRead) {
+        Async.run(this, () -> {
+            List<AppNotification> list = dao.getForUser(userId);
+            // Seen now: mark read so the badge clears, while this list still shows them as new.
+            if (markRead) dao.markAllRead(userId);
+            return list;
+        }, list -> {
+            adapter.submit(list);
+            UiUtils.showEmpty(findViewById(R.id.emptyView), recycler, list.isEmpty());
+        });
     }
 
     @Override

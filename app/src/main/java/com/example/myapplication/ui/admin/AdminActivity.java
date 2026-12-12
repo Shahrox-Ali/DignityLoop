@@ -131,16 +131,8 @@ public class AdminActivity extends AppCompatActivity {
                 onTabChanged("REPORTED");
             }
         });
-        findViewById(R.id.btnSyncNow).setOnClickListener(v -> {
-            v.setEnabled(false);
-            ((TextView) findViewById(R.id.tvCloudStatus)).setText("Syncing…");
-            CloudSync.syncNow(this, (ok, error) -> {
-                v.setEnabled(true);
-                showCloudStatus();
-                Snackbar.make(root, ok ? "Synced to TiDB" : "Sync failed: " + error,
-                        Snackbar.LENGTH_LONG).show();
-            });
-        });
+        ((TextView) findViewById(R.id.btnSyncNow)).setText("Test connection");
+        findViewById(R.id.btnSyncNow).setOnClickListener(v -> testConnection());
         onTabChanged(null);
     }
 
@@ -276,7 +268,7 @@ public class AdminActivity extends AppCompatActivity {
 
     private void stat(int id, int value, String label) {
         View v = findViewById(id);
-        ((TextView) v.findViewById(R.id.tvValue)).setText(String.valueOf(value));
+        Anim.countUp(v.findViewById(R.id.tvValue), value);
         ((TextView) v.findViewById(R.id.tvLabel)).setText(label);
     }
 
