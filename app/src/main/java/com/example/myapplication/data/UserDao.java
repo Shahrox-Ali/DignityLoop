@@ -1,18 +1,15 @@
 package com.example.myapplication.data;
 
-import static com.example.myapplication.data.DatabaseHelper.*;
-
-import android.content.ContentValues;
-import android.content.Context;
-import android.database.Cursor;
-import android.database.sqlite.SQLiteDatabase;
-
 import com.example.myapplication.model.User;
 import com.example.myapplication.util.PasswordUtils;
 
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 
+/** Users in the online database. All methods block: call them through Async. */
 public class UserDao {
 
     /** Result of a login attempt. */
@@ -26,138 +23,144 @@ public class UserDao {
         }
     }
 
-    private final DatabaseHelper helper;
-
-    public UserDao(Context context) {
-        helper = DatabaseHelper.getInstance(context);
-    }
-
-    public boolean emailExists(String email) {
-        try (Cursor c = helper.getReadableDatabase().query(T_USERS, new String[]{U_ID},
-                U_EMAIL + " = ? COLLATE NOCASE", new String[]{email.trim()}, null, null, null)) {
-            return c.moveToFirst();
-        }
+    public boolean emailExists(String email) throws SQLException {
+        return Db.query(c -> Db.count(c, "SELECT COUNT(*) FROM users WHERE email = ?",
+                normalise(email)) > 0);
     }
 
     /** @return new user id, or -1 if the email is taken. */
     public long register(String name, String email, String phone, String city,
-                         String password, String role) {
-        if (emailExists(email)) return -1;
+                         String password, String role) throws SQLException {
         String salt = PasswordUtils.generateSalt();
-        ContentValues cv = new ContentValues();
-        cv.put(U_NAME, name.trim());
-        cv.put(U_EMAIL, email.trim().toLowerCase());
-        cv.put(U_PHONE, phone.trim());
-        cv.put(U_CITY, city.trim());
-        cv.put(U_SALT, salt);
-        cv.put(U_PASSWORD_HASH, PasswordUtils.hash(password, salt));
-        cv.put(U_ROLE, role);
-        cv.put(U_ACTIVE, 1);
-        cv.put(U_CREATED, System.currentTimeMillis());
-        return helper.getWritableDatabase().insert(T_USERS, null, cv);
-    }
-
-    public LoginResult login(String email, String password) {
-        try (Cursor c = helper.getReadableDatabase().query(T_USERS, null,
-                U_EMAIL + " = ? COLLATE NOCASE", new String[]{email.trim()}, null, null, null)) {
-            if (!c.moveToFirst()) return new LoginResult(null, "No account found with this email");
-            String salt = c.getString(c.getColumnIndexOrThrow(U_SALT));
-            String hash = c.getString(c.getColumnIndexOrThrow(U_PASSWORD_HASH));
-            if (!PasswordUtils.verify(password, salt, hash)) {
-                return new LoginResult(null, "Incorrect password");
+        String hash = PasswordUtils.hash(password, salt);
+        return Db.query(c -> {
+            if (Db.count(c, "SELECT COUNT(*) FROM users WHERE email = ?", normalise(email)) > 0) {
+                return -1L;
             }
-            User u = fromCursor(c);
-            if (!u.active) {
-                return new LoginResult(null, "This account has been deactivated by an admin");
+            try {
+                return Db.insert(c, "INSERT INTO users (name, email, phone, city, password_hash, salt, "
+                                + "role, is_active, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)",
+                        name.trim(), normalise(email), phone.trim(), city.trim(), hash, salt, role,
+                        System.currentTimeMillis());
+            } catch (SQLException e) {
+                if (e.getErrorCode() == 1062) return -1L; // duplicate email (race)
+                throw e;
             }
-            return new LoginResult(u, null);
-        }
+        });
     }
 
-    public User getById(long id) {
-        try (Cursor c = helper.getReadableDatabase().query(T_USERS, null,
-                U_ID + " = ?", new String[]{String.valueOf(id)}, null, null, null)) {
-            return c.moveToFirst() ? fromCursor(c) : null;
-        }
+    public LoginResult login(String email, String password) throws SQLException {
+        return Db.query(c -> {
+            try (PreparedStatement ps = c.prepareStatement("SELECT * FROM users WHERE email = ?")) {
+                ps.setString(1, normalise(email));
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (!rs.next()) return new LoginResult(null, "No account found with this email");
+                    if (!PasswordUtils.verify(password, rs.getString("salt"), rs.getString("password_hash"))) {
+                        return new LoginResult(null, "Incorrect password");
+                    }
+                    User u = fromRow(rs);
+                    if (!u.active) {
+                        return new LoginResult(null, "This account has been deactivated by an admin");
+                    }
+                    return new LoginResult(u, null);
+                }
+            }
+        });
     }
 
-    public boolean updateProfile(long id, String name, String phone, String city) {
-        ContentValues cv = new ContentValues();
-        cv.put(U_NAME, name.trim());
-        cv.put(U_PHONE, phone.trim());
-        cv.put(U_CITY, city.trim());
-        return helper.getWritableDatabase().update(T_USERS, cv, U_ID + " = ?",
-                new String[]{String.valueOf(id)}) == 1;
+    public User getById(long id) throws SQLException {
+        return Db.query(c -> {
+            try (PreparedStatement ps = c.prepareStatement("SELECT * FROM users WHERE id = ?")) {
+                ps.setLong(1, id);
+                try (ResultSet rs = ps.executeQuery()) {
+                    return rs.next() ? fromRow(rs) : null;
+                }
+            }
+        });
+    }
+
+    public boolean updateProfile(long id, String name, String phone, String city) throws SQLException {
+        return Db.query(c -> Db.update(c, "UPDATE users SET name = ?, phone = ?, city = ? WHERE id = ?",
+                name.trim(), phone.trim(), city.trim(), id) == 1);
     }
 
     /** @return null on success, or an error message. */
-    public String changePassword(long id, String current, String newPassword) {
-        SQLiteDatabase db = helper.getWritableDatabase();
-        try (Cursor c = db.query(T_USERS, new String[]{U_SALT, U_PASSWORD_HASH},
-                U_ID + " = ?", new String[]{String.valueOf(id)}, null, null, null)) {
-            if (!c.moveToFirst()) return "User not found";
-            if (!PasswordUtils.verify(current, c.getString(0), c.getString(1))) {
-                return "Current password is incorrect";
+    public String changePassword(long id, String current, String newPassword) throws SQLException {
+        return Db.query(c -> {
+            try (PreparedStatement ps = c.prepareStatement(
+                    "SELECT salt, password_hash FROM users WHERE id = ?")) {
+                ps.setLong(1, id);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (!rs.next()) return "User not found";
+                    if (!PasswordUtils.verify(current, rs.getString(1), rs.getString(2))) {
+                        return "Current password is incorrect";
+                    }
+                }
             }
-        }
-        String salt = PasswordUtils.generateSalt();
-        ContentValues cv = new ContentValues();
-        cv.put(U_SALT, salt);
-        cv.put(U_PASSWORD_HASH, PasswordUtils.hash(newPassword, salt));
-        db.update(T_USERS, cv, U_ID + " = ?", new String[]{String.valueOf(id)});
-        return null;
+            String salt = PasswordUtils.generateSalt();
+            Db.update(c, "UPDATE users SET salt = ?, password_hash = ? WHERE id = ?",
+                    salt, PasswordUtils.hash(newPassword, salt), id);
+            return null;
+        });
     }
 
     /** All non-admin users, newest first, optionally filtered by name/email. */
-    public List<User> getAllUsers(String query) {
-        List<User> list = new ArrayList<>();
-        String sel = U_ROLE + " != ?";
-        List<String> args = new ArrayList<>();
-        args.add(User.ROLE_ADMIN);
-        if (query != null && !query.trim().isEmpty()) {
-            sel += " AND (" + U_NAME + " LIKE ? OR " + U_EMAIL + " LIKE ?)";
-            String like = "%" + query.trim() + "%";
-            args.add(like);
-            args.add(like);
-        }
-        try (Cursor c = helper.getReadableDatabase().query(T_USERS, null, sel,
-                args.toArray(new String[0]), null, null, U_CREATED + " DESC")) {
-            while (c.moveToNext()) list.add(fromCursor(c));
-        }
-        return list;
+    public List<User> getAllUsers(String query) throws SQLException {
+        return Db.query(c -> {
+            String sql = "SELECT * FROM users WHERE role != ?";
+            boolean filter = query != null && !query.trim().isEmpty();
+            if (filter) sql += " AND (LOWER(name) LIKE ? OR email LIKE ?)";
+            sql += " ORDER BY created_at DESC";
+            try (PreparedStatement ps = c.prepareStatement(sql)) {
+                ps.setString(1, User.ROLE_ADMIN);
+                if (filter) {
+                    String like = "%" + query.trim().toLowerCase() + "%";
+                    ps.setString(2, like);
+                    ps.setString(3, like);
+                }
+                List<User> list = new ArrayList<>();
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) list.add(fromRow(rs));
+                }
+                return list;
+            }
+        });
     }
 
-    public void setActive(long id, boolean active) {
-        ContentValues cv = new ContentValues();
-        cv.put(U_ACTIVE, active ? 1 : 0);
-        helper.getWritableDatabase().update(T_USERS, cv, U_ID + " = ?",
-                new String[]{String.valueOf(id)});
+    public void setActive(long id, boolean active) throws SQLException {
+        Db.query(c -> Db.update(c, "UPDATE users SET is_active = ? WHERE id = ?", active ? 1 : 0, id));
     }
 
-    /** Deletes the user; their donations, requests and notifications cascade. */
-    public void delete(long id) {
-        helper.getWritableDatabase().delete(T_USERS, U_ID + " = ?",
-                new String[]{String.valueOf(id)});
+    /** Deletes the user with their listings, photos, requests, reports and notifications. */
+    public void delete(long id) throws SQLException {
+        Db.tx(c -> {
+            Db.update(c, "DELETE FROM donation_images WHERE donation_id IN (SELECT id FROM donations WHERE donor_id = ?)", id);
+            Db.update(c, "DELETE FROM reports WHERE user_id = ? OR donation_id IN (SELECT id FROM donations WHERE donor_id = ?)", id, id);
+            Db.update(c, "DELETE FROM requests WHERE receiver_id = ? OR donor_id = ?", id, id);
+            Db.update(c, "DELETE FROM donations WHERE donor_id = ?", id);
+            Db.update(c, "DELETE FROM notifications WHERE user_id = ?", id);
+            return Db.update(c, "DELETE FROM users WHERE id = ?", id);
+        });
     }
 
-    public int countByRole(String role) {
-        try (Cursor c = helper.getReadableDatabase().rawQuery(
-                "SELECT COUNT(*) FROM " + T_USERS + " WHERE " + U_ROLE + " = ?",
-                new String[]{role})) {
-            return c.moveToFirst() ? c.getInt(0) : 0;
-        }
+    public int countByRole(String role) throws SQLException {
+        return Db.query(c -> (int) Db.count(c, "SELECT COUNT(*) FROM users WHERE role = ?", role));
     }
 
-    static User fromCursor(Cursor c) {
+    private static String normalise(String email) {
+        return email.trim().toLowerCase();
+    }
+
+    static User fromRow(ResultSet rs) throws SQLException {
         User u = new User();
-        u.id = c.getLong(c.getColumnIndexOrThrow(U_ID));
-        u.name = c.getString(c.getColumnIndexOrThrow(U_NAME));
-        u.email = c.getString(c.getColumnIndexOrThrow(U_EMAIL));
-        u.phone = c.getString(c.getColumnIndexOrThrow(U_PHONE));
-        u.city = c.getString(c.getColumnIndexOrThrow(U_CITY));
-        u.role = c.getString(c.getColumnIndexOrThrow(U_ROLE));
-        u.active = c.getInt(c.getColumnIndexOrThrow(U_ACTIVE)) == 1;
-        u.createdAt = c.getLong(c.getColumnIndexOrThrow(U_CREATED));
+        u.id = rs.getLong("id");
+        u.name = rs.getString("name");
+        u.email = rs.getString("email");
+        u.phone = rs.getString("phone");
+        u.city = rs.getString("city");
+        u.role = rs.getString("role");
+        u.active = rs.getInt("is_active") == 1;
+        u.createdAt = rs.getLong("created_at");
         return u;
     }
 }

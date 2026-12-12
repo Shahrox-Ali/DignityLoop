@@ -21,7 +21,8 @@ public class DonationRequest {
     // Joined, for display
     public String donationTitle;
     public String donationCategory;
-    public String donationImage;
+    public boolean donationHasImage;
+    public long donationUpdatedAt;
     public String receiverName;
     public String receiverPhone;
     public String donorName;

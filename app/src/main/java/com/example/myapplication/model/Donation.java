@@ -23,7 +23,8 @@ public class Donation {
     public int quantity;
     public int availableQuantity;
     public String condition;
-    public String imagePath;
+    /** True when a photo is stored online for this listing. */
+    public boolean hasImage;
     public String location;
     public String status;
     public int reportCount;
