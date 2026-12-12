@@ -1,0 +1,63 @@
+package com.example.myapplication.ui.auth;
+
+import android.content.Intent;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.View;
+
+import androidx.appcompat.app.AppCompatActivity;
+
+import com.example.myapplication.R;
+import com.example.myapplication.data.UserDao;
+import com.example.myapplication.model.User;
+import com.example.myapplication.ui.common.UiUtils;
+import com.example.myapplication.util.SessionManager;
+
+public class SplashActivity extends AppCompatActivity {
+
+    private static final long SPLASH_MS = 1400;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable next = this::route;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_splash);
+        UiUtils.setupEdgeToEdge(this, findViewById(R.id.root), null, true);
+
+        View logo = findViewById(R.id.logoFrame);
+        logo.setScaleX(0.6f);
+        logo.setScaleY(0.6f);
+        logo.setAlpha(0f);
+        logo.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(600).start();
+        findViewById(R.id.appName).setAlpha(0f);
+        findViewById(R.id.appName).animate().alpha(1f).setStartDelay(300).setDuration(500).start();
+        findViewById(R.id.tagline).setAlpha(0f);
+        findViewById(R.id.tagline).animate().alpha(1f).setStartDelay(500).setDuration(500).start();
+
+        handler.postDelayed(next, SPLASH_MS);
+    }
+
+    private void route() {
+        SessionManager session = new SessionManager(this);
+        if (session.isLoggedIn()) {
+            // Re-check the account: it may have been deactivated or deleted by an admin.
+            User user = new UserDao(this).getById(session.getUserId());
+            if (user != null && user.active) {
+                Navigator.openHome(this, user.role);
+                finish();
+                return;
+            }
+            session.logout();
+        }
+        startActivity(new Intent(this, LoginActivity.class));
+        finish();
+    }
+
+    @Override
+    protected void onDestroy() {
+        handler.removeCallbacks(next);
+        super.onDestroy();
+    }
+}
